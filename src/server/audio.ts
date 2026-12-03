@@ -45,11 +45,12 @@ export async function probeDuration(file: string): Promise<number | null> {
 }
 
 /** Mono 16 kHz audio is all speech recognition needs and keeps uploads small. */
-export async function toSpeechChunks(file: string, outDir: string, chunkSec: number, format: "mp3" | "wav") {
+export async function toSpeechChunks(file: string, outDir: string, chunkSec: number, format: "mp3" | "wav", speed = 1) {
   fs.mkdirSync(outDir, { recursive: true });
   const codec = format === "mp3" ? ["-c:a", "libmp3lame", "-b:a", "32k"] : ["-c:a", "pcm_s16le"];
+  const tempo = speed !== 1 ? ["-af", `atempo=${speed}`] : [];
   await run("ffmpeg", [
-    "-v", "error", "-y", "-i", file, "-vn", "-ac", "1", "-ar", "16000", ...codec,
+    "-v", "error", "-y", "-i", file, "-vn", "-ac", "1", "-ar", "16000", ...tempo, ...codec,
     "-f", "segment", "-segment_time", String(chunkSec), "-reset_timestamps", "1",
     path.join(outDir, `chunk-%04d.${format}`),
   ]);

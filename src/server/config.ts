@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import fs from "node:fs";
+import os from "node:os";
 
 if (fs.existsSync(".env")) process.loadEnvFile(".env");
 const env = process.env;
@@ -12,10 +13,16 @@ export const config = {
   allowPrivateHosts: env.ALLOW_PRIVATE_HOSTS === "1",
   dataDir: path.resolve(env.DATA_DIR ?? "./data"),
   adModel: env.AD_MODEL ?? "claude-opus-5-5",
-  transcriber: (env.TRANSCRIBER ?? (env.OPENAI_API_KEY ? "openai" : "whispercpp")) as
-    | "openai"
-    | "whispercpp"
-    | "none",
+  // auto = local Parakeet if its model is downloaded, else whisper.cpp if
+  // configured, else the OpenAI API (the only option that costs money).
+  transcriber: (env.TRANSCRIBER ?? "auto") as "auto" | "parakeet" | "whispercpp" | "openai" | "none",
+  modelsDir: path.resolve(env.MODELS_DIR ?? "./models"),
+  localThreads: Number(env.LOCAL_THREADS ?? Math.max(1, Math.min(8, os.availableParallelism() - 1))),
+  // Speaker-change detection (local, free). Set SPEAKERS=off to save CPU.
+  speakers: env.SPEAKERS !== "off",
+  // OpenAI bills per audio minute; speeding audio up before upload cuts the bill
+  // proportionally (1.5 → 33% cheaper) with little accuracy loss. 1 disables.
+  openaiSpeedup: Math.min(2, Math.max(1, Number(env.OPENAI_SPEEDUP ?? 1.5))),
   openaiKey: env.OPENAI_API_KEY ?? "",
   openaiTranscribeModel: env.OPENAI_TRANSCRIBE_MODEL ?? "whisper-1",
   whisperCppBin: env.WHISPER_CPP_BIN ?? "whisper-cli",

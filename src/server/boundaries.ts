@@ -1,7 +1,7 @@
 // Turn the model's segment ranges into precise, skippable time ranges.
 import type { AdSegment } from "../shared/types.ts";
 import type { Detection } from "./detect.ts";
-import type { TranscriptSegment } from "./transcribe.ts";
+import type { SpeakerTurn, TranscriptSegment } from "./transcribe.ts";
 import type { Silence } from "./audio.ts";
 
 export const MIN_AD_SEC = 5; // anything shorter is likely a false positive
@@ -45,6 +45,31 @@ export function snap(t: number, silences: readonly Silence[], window = SNAP_WIND
   return best;
 }
 
+/** Times where the active speaker changes (midpoint of the handover). */
+export function speakerChanges(turns: readonly SpeakerTurn[]): number[] {
+  const sorted = [...turns].sort((a, b) => a.start - b.start);
+  const out: number[] = [];
+  for (let i = 1; i < sorted.length; i++) {
+    const a = sorted[i - 1]!;
+    const b = sorted[i]!;
+    if (a.speaker !== b.speaker) out.push((Math.min(a.end, b.start) + Math.max(a.end, b.start)) / 2);
+  }
+  return out;
+}
+
+/** Prefer a silence; fall back to a speaker change; else keep the transcript time. */
+export function snapEdge(t: number, silences: readonly Silence[], changes: readonly number[]): number {
+  const s = snap(t, silences);
+  if (s !== t) return s;
+  let best = t;
+  let bestDist = Infinity;
+  for (const c of changes) {
+    const d = Math.abs(c - t);
+    if (d <= SNAP_WINDOW_SEC && d < bestDist) (best = c), (bestDist = d);
+  }
+  return best;
+}
+
 export function mergeAds(ads: AdSegment[], gap = MERGE_GAP_SEC): AdSegment[] {
   const sorted = [...ads].sort((a, b) => a.start - b.start);
   const out: AdSegment[] = [];
@@ -70,10 +95,12 @@ export function refine(
   segs: TranscriptSegment[],
   silences: readonly Silence[],
   durationSec: number | null,
+  turns: readonly SpeakerTurn[] = [],
 ): AdSegment[] {
+  const changes = speakerChanges(turns);
   const snapped = toTimeRanges(det, segs).map((a) => {
-    let start = snap(a.start, silences);
-    let end = snap(a.end, silences);
+    let start = snapEdge(a.start, silences, changes);
+    let end = snapEdge(a.end, silences, changes);
     if (durationSec) end = Math.min(end, durationSec);
     // An ad that runs to (almost) the end of the file: skip to the very end.
     if (durationSec && durationSec - end < 3) end = durationSec;

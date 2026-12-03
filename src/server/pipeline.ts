@@ -4,7 +4,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import type { Db } from "./db.ts";
 import { detectSilences, downloadAudio, probeDuration, type Silence } from "./audio.ts";
-import type { Transcriber, TranscriptSegment } from "./transcribe.ts";
+import type { SpeakerTurn, Transcriber, Transcript, TranscriptSegment } from "./transcribe.ts";
 import type { Detector } from "./detect.ts";
 import { refine } from "./boundaries.ts";
 
@@ -14,6 +14,8 @@ export interface PipelineDeps {
   transcribe: Transcriber;
   detect: Detector;
   silences?: (file: string) => Promise<Silence[]>;
+  /** Optional speaker-change detection; omitted when models aren't installed. */
+  diarize?: (file: string) => Promise<SpeakerTurn[]>;
   log?: (msg: string) => void;
 }
 
@@ -63,13 +65,25 @@ export function createPipeline(deps: PipelineDeps) {
     const podcast = db.getPodcast(ep.podcastId);
     const file = await ensureAudio(id);
 
-    let segments = db.getTranscript<TranscriptSegment[]>(id);
-    if (!segments) {
+    const stored = db.getTranscript<Transcript | TranscriptSegment[]>(id);
+    let transcript: Transcript | null = Array.isArray(stored) ? { segments: stored } : stored;
+    if (!transcript) {
       db.setStatus(id, "transcribing");
-      log(`transcribing #${id} ${ep.title}`);
-      segments = await deps.transcribe(file);
-      db.setTranscript(id, segments);
+      log(`transcribing #${id} ${ep.title} (${deps.transcribe.engine ?? "custom"})`);
+      const t0 = Date.now();
+      transcript = { segments: await deps.transcribe(file), engine: deps.transcribe.engine };
+      log(`#${id}: transcribed in ${Math.round((Date.now() - t0) / 1000)}s`);
+      db.setTranscript(id, transcript);
     }
+    if (deps.diarize && !transcript.turns) {
+      try {
+        transcript.turns = await deps.diarize(file);
+        db.setTranscript(id, transcript);
+      } catch (err) {
+        log(`#${id}: speaker detection skipped: ${err instanceof Error ? err.message : err}`);
+      }
+    }
+    const segments = transcript.segments;
 
     db.setStatus(id, "detecting");
     log(`detecting ads #${id} (${segments.length} segments)`);
@@ -78,12 +92,13 @@ export function createPipeline(deps: PipelineDeps) {
         podcastTitle: podcast?.title ?? "",
         episodeTitle: ep.title,
         description: ep.description,
+        turns: transcript.turns,
       }),
       silences(file).catch(() => [] as Silence[]),
     ]);
     // Only trust the real file length; feed durations are often wrong.
     const duration = await probeDuration(file);
-    const ads = refine(det, segments, quiet, duration);
+    const ads = refine(det, segments, quiet, duration, transcript.turns);
     db.setAds(id, ads);
     log(`#${id}: ${ads.length} ad(s), ${Math.round(ads.reduce((s, a) => s + a.end - a.start, 0))}s total`);
   }

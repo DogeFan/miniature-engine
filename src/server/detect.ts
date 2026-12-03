@@ -3,7 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { config } from "./config.ts";
-import type { TranscriptSegment } from "./transcribe.ts";
+import type { SpeakerTurn, TranscriptSegment } from "./transcribe.ts";
 import { AD_CATEGORIES } from "../shared/types.ts";
 
 export const DetectionSchema = z.object({
@@ -24,6 +24,7 @@ export interface EpisodeContext {
   podcastTitle: string;
   episodeTitle: string;
   description: string | null;
+  turns?: SpeakerTurn[];
 }
 
 export type Detector = (segments: TranscriptSegment[], ctx: EpisodeContext) => Promise<Detection>;
@@ -44,6 +45,7 @@ Boundaries matter more than anything else, because the listener hears whatever y
 - Never mark editorial content: interviews, the guest discussing their own work as part of the conversation, news about products that isn't paid for, or the episode's intro/outro music and credits.
 
 Use the show notes: they often list the episode's sponsors by name, which helps you spot host-read ads.
+When segments carry speaker labels (S1, S2, …), a voice that appears only briefly between stretches of the regular hosts is a strong sign of an inserted ad; labels come from automatic voice clustering and can be imperfect.
 confidence is your probability (0–1) that the whole range is advertising. If a range is only partly an ad, narrow it instead of lowering confidence.
 If there are no ads, return an empty list.`;
 
@@ -54,8 +56,25 @@ const fmt = (s: number) => {
   return `${h ? `${h}:` : ""}${String(m).padStart(h ? 2 : 1, "0")}:${String(sec).padStart(2, "0")}`;
 };
 
-export function renderTranscript(segments: TranscriptSegment[]): string {
-  return segments.map((s, i) => `[${i}] (${fmt(s.start)}) ${s.text}`).join("\n");
+/** Speaker with the most overlap for each segment (null if none). */
+export function speakerOf(segments: TranscriptSegment[], turns: SpeakerTurn[] | undefined): (number | null)[] {
+  return segments.map((s) => {
+    let best: number | null = null;
+    let bestOverlap = 0;
+    for (const t of turns ?? []) {
+      const o = Math.min(s.end, t.end) - Math.max(s.start, t.start);
+      if (o > bestOverlap) (bestOverlap = o), (best = t.speaker);
+    }
+    return best;
+  });
+}
+
+export function renderTranscript(segments: TranscriptSegment[], turns?: SpeakerTurn[]): string {
+  const spk = speakerOf(segments, turns);
+  const label = new Set(spk.filter((x) => x !== null)).size > 1;
+  return segments
+    .map((s, i) => `[${i}] (${fmt(s.start)})${label && spk[i] !== null ? ` S${spk[i]! + 1}:` : ""} ${s.text}`)
+    .join("\n");
 }
 
 let client: Anthropic | null = null;
@@ -77,7 +96,7 @@ export const claudeDetector: Detector = async (segments, ctx) => {
         content:
           `<podcast>${ctx.podcastTitle}</podcast>\n<episode>${ctx.episodeTitle}</episode>\n` +
           `<show_notes>${notes || "(none)"}</show_notes>\n\n<transcript segments="${segments.length}">\n` +
-          `${renderTranscript(segments)}\n</transcript>`,
+          `${renderTranscript(segments, ctx.turns)}\n</transcript>`,
       },
     ],
   });
