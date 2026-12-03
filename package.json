@@ -15,7 +15,7 @@
     "start": "NODE_ENV=production tsx src/server/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "tsx test/e2e.ts"
+    "e2e": "ALLOW_PRIVATE_HOSTS=1 tsx test/e2e.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",

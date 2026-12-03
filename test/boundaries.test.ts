@@ -29,14 +29,15 @@ describe("snap", () => {
 });
 
 describe("mergeAds", () => {
-  it("merges ads separated by a small gap and keeps the longer category", () => {
+  it("merges same-category ads separated by a small gap", () => {
     const m = mergeAds([
       { start: 10, end: 40, category: "sponsor", confidence: 0.9, advertiser: "A" },
-      { start: 42, end: 50, category: "self_promo", confidence: 0.7, advertiser: "B" },
+      { start: 42, end: 50, category: "sponsor", confidence: 0.7, advertiser: "B" },
+      { start: 52, end: 60, category: "self_promo", confidence: 0.8, advertiser: null },
       { start: 100, end: 120, category: "sponsor", confidence: 0.8, advertiser: null },
     ]);
-    expect(m).toHaveLength(2);
-    expect(m[0]).toMatchObject({ start: 10, end: 50, category: "sponsor", confidence: 0.7, advertiser: "A, B" });
+    expect(m.map((a) => [a.start, a.end, a.category])).toEqual([[10, 50, "sponsor"], [52, 60, "self_promo"], [100, 120, "sponsor"]]);
+    expect(m[0]).toMatchObject({ confidence: 0.9, advertiser: "A, B" });
   });
 });
 

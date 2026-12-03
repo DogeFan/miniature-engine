@@ -99,3 +99,37 @@ describe("subscribe → auto-analyze → serve", () => {
     expect((await put(-1)).status).toBe(400);
   });
 });
+
+describe("hardening", () => {
+  const db = openDb(":memory:");
+  let pipeline: ReturnType<typeof createPipeline>;
+  let app: ReturnType<typeof createApp>["app"];
+  beforeAll(() => {
+    const dir = fs.mkdtempSync(path.join(dataDir, "h-"));
+    pipeline = createPipeline({ db, dataDir: dir, transcribe: fakeTranscriber, detect: fakeDetector, log: () => {} });
+    app = createApp({ db, pipeline, autoAnalyzeLatest: 0 }).app;
+  });
+
+  it("rejects cross-site style requests", async () => {
+    const plain = await app.request("/api/podcasts", { method: "POST", body: JSON.stringify({ feedUrl: pub.feedUrl }), headers: { "content-type": "text/plain" } });
+    expect(plain.status).toBe(415);
+    const foreign = await app.request("http://localhost:8787/api/podcasts", {
+      method: "POST", body: "{}", headers: { "content-type": "application/json", origin: "https://evil.example", host: "localhost:8787" },
+    });
+    expect(foreign.status).toBe(403);
+  });
+
+  it("re-downloading audio discards stale ads and re-scans", async () => {
+    await app.request("/api/podcasts", { method: "POST", body: JSON.stringify({ feedUrl: pub.feedUrl }), headers: { "content-type": "application/json" } });
+    pipeline.enqueue(1);
+    await pipeline.idle();
+    expect(db.getEpisode(1)).toMatchObject({ status: "done", error: null });
+    db.setAds(1, [{ start: 1, end: 9, category: "sponsor", confidence: 1, advertiser: "Stale" }]);
+    fs.rmSync(db.getAudioFile(1)!);
+    expect((await app.request("/api/episodes/1/audio")).status).toBe(200);
+    await pipeline.idle();
+    const ep = db.getEpisode(1)!;
+    expect(ep.status).toBe("done");
+    expect(ep.ads?.[0]?.advertiser).toBe("Acme");
+  });
+});

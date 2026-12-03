@@ -50,11 +50,11 @@ export function mergeAds(ads: AdSegment[], gap = MERGE_GAP_SEC): AdSegment[] {
   const out: AdSegment[] = [];
   for (const a of sorted) {
     const prev = out[out.length - 1];
-    if (prev && a.start - prev.end <= gap) {
-      const longer = a.end - a.start > prev.end - prev.start ? a : prev;
+    // Only same-category ads merge, so per-category prefs still apply; the
+    // player chains adjacent ads of any enabled category into one skip.
+    if (prev && prev.category === a.category && a.start - prev.end <= gap) {
       prev.end = Math.max(prev.end, a.end);
-      prev.confidence = Math.min(prev.confidence, a.confidence);
-      prev.category = longer.category;
+      prev.confidence = Math.max(prev.confidence, a.confidence);
       prev.advertiser = prev.advertiser && a.advertiser && prev.advertiser !== a.advertiser
         ? `${prev.advertiser}, ${a.advertiser}`
         : (prev.advertiser ?? a.advertiser);

@@ -34,6 +34,20 @@ export function createApp(deps: AppDeps) {
     return c.json({ error: err.message }, 500);
   });
 
+  // CSRF guard: other websites open in your browser must not be able to drive
+  // this API (it spends API credits). Requiring a JSON content type forces a
+  // CORS preflight we never approve; the Origin check covers the rest.
+  app.use("/api/*", async (c, next) => {
+    if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+      const origin = c.req.header("origin");
+      if (origin && new URL(origin).host !== c.req.header("host")) return c.json({ error: "cross-origin request" }, 403);
+      if (c.req.method !== "DELETE" && !c.req.header("content-type")?.startsWith("application/json")) {
+        return c.json({ error: "content-type must be application/json" }, 415);
+      }
+    }
+    await next();
+  });
+
   /** Pull the feed, store new episodes, queue analysis for the newest ones. */
   async function refresh(feedUrl: string, analyzeLatest: number) {
     const feed = await fetchFeed(feedUrl);
@@ -107,15 +121,18 @@ export function createApp(deps: AppDeps) {
     const id = Number(c.req.param("id"));
     if (!db.getEpisode(id)) return c.json({ error: "not found" }, 404);
     const file = await pipeline.ensureAudio(id);
-    const size = fs.statSync(file).size;
+    const stat = fs.statSync(file);
+    const size = stat.size;
     const type = MIME[path.extname(file).toLowerCase()] ?? "audio/mpeg";
     const headers: Record<string, string> = {
       "content-type": type,
       "accept-ranges": "bytes",
-      "cache-control": "private, max-age=86400",
+      "cache-control": "private, no-cache",
+      // Changes if the file is ever re-downloaded, so the browser can't mix ranges of two versions.
+      etag: `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`,
     };
     const range = c.req.header("range")?.match(/^bytes=(\d*)-(\d*)$/);
-    if (!range) {
+    if (!range || (!range[1] && !range[2])) {
       return new Response(fs.createReadStream(file) as any, { headers: { ...headers, "content-length": String(size) } });
     }
     let start = range[1] ? Number(range[1]) : NaN;

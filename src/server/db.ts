@@ -132,6 +132,10 @@ export function openDb(file: string) {
       const r = db.prepare(`SELECT transcript_json FROM episodes WHERE id = ?`).get(id) as { transcript_json: string | null } | undefined;
       return r?.transcript_json ? (JSON.parse(r.transcript_json) as T) : null;
     },
+    /** New audio bytes invalidate everything derived from the old ones. */
+    resetAnalysis(id: number) {
+      db.prepare(`UPDATE episodes SET transcript_json = NULL, ads_json = NULL WHERE id = ?`).run(id);
+    },
     setAds(id: number, ads: AdSegment[]) {
       db.prepare(`UPDATE episodes SET ads_json = ?, status = 'done', error = NULL WHERE id = ?`).run(JSON.stringify(ads), id);
     },

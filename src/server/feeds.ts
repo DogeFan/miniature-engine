@@ -1,5 +1,6 @@
 import { XMLParser } from "fast-xml-parser";
 import { config } from "./config.ts";
+import { safeFetch } from "./net.ts";
 import type { Episode, Podcast, SearchResult } from "../shared/types.ts";
 
 export type ParsedEpisode = Omit<Episode, "id" | "podcastId" | "status" | "error" | "ads" | "positionSec">;
@@ -72,7 +73,7 @@ export function parseFeed(xml: string, feedUrl: string): ParsedFeed {
 }
 
 export async function fetchFeed(feedUrl: string): Promise<ParsedFeed> {
-  const res = await fetch(feedUrl, { headers: { "user-agent": config.userAgent } });
+  const res = await safeFetch(feedUrl, 30_000);
   if (!res.ok) throw new Error(`Feed request failed: HTTP ${res.status}`);
   return parseFeed(await res.text(), feedUrl);
 }
@@ -84,7 +85,7 @@ export async function searchPodcasts(term: string): Promise<SearchResult[]> {
   url.searchParams.set("entity", "podcast");
   url.searchParams.set("limit", "25");
   url.searchParams.set("term", term);
-  const res = await fetch(url, { headers: { "user-agent": config.userAgent } });
+  const res = await fetch(url, { headers: { "user-agent": config.userAgent }, signal: AbortSignal.timeout(15_000) });
   if (!res.ok) throw new Error(`Search failed: HTTP ${res.status}`);
   const body = (await res.json()) as { results: any[] };
   return body.results

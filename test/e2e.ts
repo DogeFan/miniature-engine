@@ -52,6 +52,12 @@ try {
   assert.match(toast ?? "", /Skipped 0:1\d ad \(Acme\)/);
   step(`ad skipped (${toast?.replace("Undo", "").trim()})`);
 
+  // −15 s right after a skipped ad lands 15 s of program earlier, not inside the ad.
+  await page.click("#p-back");
+  const tb = await time();
+  assert.ok(tb < AD_START - 10 && tb > AD_START - 20, `rewind skips over the ad, got ${tb}`);
+  step("rewind counts program time, not ad time");
+
   // Undo: jumps back to the ad and lets it play.
   await page.click("#toast button");
   const t0 = await time();

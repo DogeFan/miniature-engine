@@ -1,6 +1,6 @@
 // Audio player with automatic ad skipping.
 import type { AdSegment, Episode, Podcast } from "../shared/types.ts";
-import { activeAds, adAt, nextAdStart } from "../shared/skip.ts";
+import { activeAds, adAt, adKey, nextAdStart, relativeTarget } from "../shared/skip.ts";
 import { loadPrefs, recordSaved } from "./prefs.ts";
 import { api, fmtTime } from "./api.ts";
 
@@ -11,7 +11,7 @@ const SPEEDS = [1, 1.2, 1.5, 1.75, 2, 0.8];
 let episode: Episode | null = null;
 let podcast: Podcast | null = null;
 let ads: AdSegment[] = []; // active (skippable) ads under current prefs
-let allowed = new Set<number>(); // ad indexes the user chose to hear
+let allowed = new Set<string>(); // adKey()s of ads the user chose to hear
 let ourSeek = false; // true while a seek we initiated is in flight
 let precise: number | undefined;
 let poll: number | undefined;
@@ -26,6 +26,11 @@ export async function playEpisode(ep: Episode, pod: Podcast | null) {
   episode = ep;
   podcast = pod;
   allowed = new Set();
+  ourSeek = false;
+  clearTimeout(precise);
+  $("toast").hidden = true; // an Undo from the previous episode must not act on this one
+  // Swap the source first so skip checks never compare old audio with new ads.
+  audio.src = `/api/episodes/${ep.id}/audio`;
   applyAds(ep.ads);
   $("player").hidden = false;
   $("p-title").textContent = ep.title;
@@ -37,7 +42,6 @@ export async function playEpisode(ep: Episode, pod: Podcast | null) {
   }
   startPolling();
 
-  audio.src = `/api/episodes/${ep.id}/audio`;
   audio.playbackRate = Number(localStorage.getItem("speed") ?? 1);
   $("p-speed").textContent = `${audio.playbackRate}×`;
   const resumeAt = ep.positionSec > 5 && (!ep.durationSec || ep.positionSec < ep.durationSec - 30) ? ep.positionSec : 0;
@@ -66,10 +70,18 @@ function applyAds(list: AdSegment[] | null) {
 
 function onEpisodeUpdate(ep: Episode) {
   if (!episode || ep.id !== episode.id) return;
-  const hadAds = episode.ads !== null;
+  const changed = JSON.stringify(ep.ads) !== JSON.stringify(episode.ads);
   episode = ep;
-  if (!hadAds && ep.ads) applyAds(ep.ads);
+  if (changed) applyAds(ep.ads);
   renderStatus();
+}
+
+/** The library started a re-scan; follow it if it's the episode playing. */
+export function watchEpisode(id: number) {
+  if (episode?.id !== id) return;
+  episode = { ...episode, status: "queued" };
+  renderStatus();
+  startPolling();
 }
 
 function startPolling() {
@@ -82,6 +94,7 @@ function startPolling() {
 }
 
 function seek(t: number) {
+  if (audio.readyState < 1) return; // no metadata yet: a seek would never fire "seeked"
   ourSeek = true;
   audio.currentTime = t;
 }
@@ -91,13 +104,15 @@ function checkSkip() {
   const hit = adAt(audio.currentTime, ads, allowed);
   if (hit) {
     const skipped = hit.seekTo - audio.currentTime;
-    const index = hit.index;
+    const key = adKey(hit.ad);
     const from = hit.ad.start;
+    const epId = episode.id;
     seek(hit.seekTo);
     recordSaved(skipped);
     const what = hit.ad.advertiser ? `${label(hit.ad.category)} (${hit.ad.advertiser})` : label(hit.ad.category);
     showToast(`Skipped ${fmtTime(skipped)} ${what}`, "Undo", () => {
-      allowed.add(index);
+      if (episode?.id !== epId) return;
+      allowed.add(key);
       seek(from);
     });
   }
@@ -130,9 +145,10 @@ audio.addEventListener("timeupdate", () => {
 audio.addEventListener("seeking", () => {
   if (ourSeek) return;
   // The listener scrubbed into an ad on purpose: let them hear it.
-  const i = ads.findIndex((a) => audio.currentTime >= a.start && audio.currentTime < a.end);
-  if (i >= 0) allowed.add(i);
+  const hit = ads.find((a) => audio.currentTime >= a.start && audio.currentTime < a.end);
+  if (hit) allowed.add(adKey(hit));
 });
+audio.addEventListener("emptied", () => (ourSeek = false));
 audio.addEventListener("seeked", () => {
   ourSeek = false;
   schedulePrecise();
@@ -155,8 +171,8 @@ audio.addEventListener("error", () => renderStatus("Couldn't load audio"));
 // --- controls ---------------------------------------------------------------
 
 const skipBy = (d: number) => {
-  // Relative seeks are user intent but shouldn't count as "chose to hear the ad".
-  seek(Math.max(0, Math.min(audio.duration || Infinity, audio.currentTime + d)));
+  // Relative jumps aren't "I want to hear this ad"; rewinds skip over ads in program time.
+  seek(Math.min(audio.duration || Infinity, relativeTarget(audio.currentTime, d, ads, allowed)));
   checkSkip();
 };
 $("p-play").onclick = () => (audio.paused ? audio.play() : audio.pause());

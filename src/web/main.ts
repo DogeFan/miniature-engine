@@ -1,7 +1,7 @@
 import type { Episode, Podcast, SearchResult } from "../shared/types.ts";
 import { AD_CATEGORIES } from "../shared/types.ts";
 import { api, esc, fmtTime } from "./api.ts";
-import { currentEpisodeId, playEpisode, refreshPrefs, showToast } from "./player.ts";
+import { currentEpisodeId, playEpisode, refreshPrefs, showToast, watchEpisode } from "./player.ts";
 import { loadPrefs, savePrefs, totalSaved } from "./prefs.ts";
 
 const view = document.getElementById("view")!;
@@ -111,6 +111,7 @@ async function podcastPage(id: number) {
   view.querySelectorAll<HTMLElement>("[data-scan]").forEach((el) => {
     el.onclick = async () => {
       await api(`/api/episodes/${el.dataset.scan}/analyze`, { method: "POST", body: JSON.stringify({ force: true }) });
+      watchEpisode(Number(el.dataset.scan));
       void route();
     };
   });

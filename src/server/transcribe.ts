@@ -50,6 +50,7 @@ export const openaiTranscriber: Transcriber = (file) =>
       method: "POST",
       headers: { authorization: `Bearer ${config.openaiKey}` },
       body: form,
+      signal: AbortSignal.timeout(10 * 60_000),
     });
     if (!res.ok) throw new Error(`Transcription failed: HTTP ${res.status} ${(await res.text()).slice(0, 300)}`);
     const body = (await res.json()) as { segments?: { start: number; end: number; text: string }[] };

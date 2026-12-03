@@ -7,6 +7,9 @@ const env = process.env;
 
 export const config = {
   port: Number(env.PORT ?? 8787),
+  // Localhost only by default: the API has no auth and can spend API credits.
+  host: env.HOST ?? "127.0.0.1",
+  allowPrivateHosts: env.ALLOW_PRIVATE_HOSTS === "1",
   dataDir: path.resolve(env.DATA_DIR ?? "./data"),
   adModel: env.AD_MODEL ?? "claude-opus-5-5",
   transcriber: (env.TRANSCRIBER ?? (env.OPENAI_API_KEY ? "openai" : "whispercpp")) as

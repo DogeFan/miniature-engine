@@ -23,6 +23,7 @@ export function createPipeline(deps: PipelineDeps) {
   const silences = deps.silences ?? detectSilences;
   const queue: number[] = [];
   let running = false;
+  let current: number | null = null;
   const idleWaiters: (() => void)[] = [];
 
   const downloads = new Map<number, Promise<string>>();
@@ -41,12 +42,18 @@ export function createPipeline(deps: PipelineDeps) {
 
   async function download(id: number): Promise<string> {
     const ep = db.getEpisode(id)!;
+    // Dynamic ad insertion: a fresh download may hold different ads at different
+    // offsets, so any earlier transcript/ads no longer apply.
+    const hadResults = ep.status === "done";
+    db.resetAnalysis(id);
+    if (hadResults) db.setStatus(id, "none");
     if (ep.status === "queued") db.setStatus(id, "downloading");
     const ext = path.extname(new URL(ep.audioUrl).pathname).slice(0, 5) || ".mp3";
     const name = createHash("sha1").update(`${ep.podcastId}:${ep.guid}`).digest("hex") + ext;
     const file = path.join(dataDir, "audio", name);
     await downloadAudio(ep.audioUrl, file);
     db.setAudioFile(id, file, await probeDuration(file));
+    if (hadResults) api.enqueue(id); // re-scan the new bytes
     return file;
   }
 
@@ -74,7 +81,8 @@ export function createPipeline(deps: PipelineDeps) {
       }),
       silences(file).catch(() => [] as Silence[]),
     ]);
-    const duration = db.getEpisode(id)!.durationSec;
+    // Only trust the real file length; feed durations are often wrong.
+    const duration = await probeDuration(file);
     const ads = refine(det, segments, quiet, duration);
     db.setAds(id, ads);
     log(`#${id}: ${ads.length} ad(s), ${Math.round(ads.reduce((s, a) => s + a.end - a.start, 0))}s total`);
@@ -86,12 +94,15 @@ export function createPipeline(deps: PipelineDeps) {
     try {
       while (queue.length) {
         const id = queue.shift()!;
+        current = id;
         try {
           await analyze(id);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           log(`#${id} failed: ${msg}`);
           db.setStatus(id, "error", msg);
+        } finally {
+          current = null;
         }
       }
     } finally {
@@ -100,17 +111,17 @@ export function createPipeline(deps: PipelineDeps) {
     }
   }
 
-  return {
+  const api = {
     enqueue(id: number) {
       const ep = db.getEpisode(id);
-      if (!ep || queue.includes(id) || ep.status === "done") return;
+      if (!ep || queue.includes(id) || current === id || ep.status === "done") return;
       db.setStatus(id, "queued");
       queue.push(id);
       void drain();
     },
     /** Re-run detection (keeps the cached audio and transcript). */
     reanalyze(id: number) {
-      if (queue.includes(id)) return;
+      if (queue.includes(id) || current === id) return;
       db.setStatus(id, "queued");
       queue.push(id);
       void drain();
@@ -126,6 +137,7 @@ export function createPipeline(deps: PipelineDeps) {
       return running || queue.length ? new Promise((r) => idleWaiters.push(r)) : Promise.resolve();
     },
   };
+  return api;
 }
 
 export type Pipeline = ReturnType<typeof createPipeline>;

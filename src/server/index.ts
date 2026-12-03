@@ -25,6 +25,6 @@ pipeline.resume();
 // Check feeds periodically so new episodes are analyzed before you press play.
 setInterval(() => void refreshAll(), 30 * 60 * 1000).unref();
 
-serve({ fetch: app.fetch, port: config.port }, (info) => {
-  console.log(`Adless listening on http://localhost:${info.port} (transcriber: ${config.transcriber}, model: ${config.adModel})`);
+serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
+  console.log(`Adless listening on http://${config.host}:${info.port} (transcriber: ${config.transcriber}, model: ${config.adModel})`);
 });

@@ -9,7 +9,7 @@ import fs from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import path from "node:path";
-import { config } from "./config.ts";
+import { safeFetch } from "./net.ts";
 
 export function run(cmd: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
@@ -27,7 +27,7 @@ export function run(cmd: string, args: string[]): Promise<{ stdout: string; stde
 
 export async function downloadAudio(url: string, dest: string): Promise<void> {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
-  const res = await fetch(url, { headers: { "user-agent": config.userAgent }, redirect: "follow" });
+  const res = await safeFetch(url, 30 * 60_000);
   if (!res.ok || !res.body) throw new Error(`Audio download failed: HTTP ${res.status}`);
   const tmp = `${dest}.part`;
   await pipeline(Readable.fromWeb(res.body as any), fs.createWriteStream(tmp));

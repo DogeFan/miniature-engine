@@ -59,7 +59,7 @@ test/        vitest suites, fixtures, Playwright e2e
 
 ## Known limits
 
-- One user, no accounts. The server is meant to run on your own machine or a small VPS.
+- One user, no accounts. The server listens on 127.0.0.1 by default. Set `HOST=0.0.0.0` only behind your own auth, such as a VPN or reverse proxy. Feed and audio fetches refuse private addresses.
 - Episodes must be downloaded before playback starts, so the first play of an unscanned episode waits for the download.
 - Ads are found from the transcript only. Music-only or non-English ads may be missed.
 - Detection has not yet been measured against a labeled set of real episodes.
