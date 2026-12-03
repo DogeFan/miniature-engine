@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#111317" />
+    <title>Adless</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <a href="#/" class="brand">Adless</a>
+      <nav>
+        <a href="#/">Library</a>
+        <a href="#/search">Add podcast</a>
+        <a href="#/settings">Settings</a>
+      </nav>
+    </header>
+    <main id="view"></main>
+
+    <footer id="player" class="player" hidden>
+      <img id="p-art" alt="" />
+      <div class="p-body">
+        <div class="p-title" id="p-title"></div>
+        <div class="p-status" id="p-status"></div>
+        <div class="p-bar" id="p-bar">
+          <div class="p-ads" id="p-ads"></div>
+          <div class="p-fill" id="p-fill"></div>
+        </div>
+        <div class="p-times"><span id="p-cur">0:00</span><span id="p-dur">0:00</span></div>
+      </div>
+      <div class="p-controls">
+        <button id="p-back" aria-label="Back 15 seconds">−15</button>
+        <button id="p-play" class="play" aria-label="Play">▶</button>
+        <button id="p-fwd" aria-label="Forward 30 seconds">+30</button>
+        <button id="p-speed" aria-label="Playback speed">1×</button>
+      </div>
+      <audio id="audio" preload="auto"></audio>
+    </footer>
+    <div id="toast" class="toast" hidden></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
