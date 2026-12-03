@@ -77,7 +77,10 @@ describe.skipIf(!parakeetAvailable())("Parakeet transcription (local model)", ()
 
 describe.skipIf(!diarizationAvailable())("speaker-change detection (local model)", () => {
   it("finds the voice change at both ad edges", async () => {
-    const turns = await diarize(await decodePcm(`${FIX}.mp3`));
+    // Both fixture voices come from one TTS model and are far more alike than
+    // real people; they only separate below the default threshold (0.8, which
+    // was calibrated on a real episode), so this test uses 0.6.
+    const turns = await diarize(await decodePcm(`${FIX}.mp3`), 0.6);
     expect(new Set(turns.map((t) => t.speaker)).size).toBeGreaterThanOrEqual(2);
     const changes = speakerChanges(turns);
     expect(changes.some((c) => Math.abs(c - truth.adStart) < 1)).toBe(true);
@@ -100,7 +103,7 @@ describe.skipIf(!parakeetAvailable() || !diarizationAvailable())("pipeline with 
     const p = createPipeline({
       db, dataDir, log: () => {},
       transcribe: parakeetTranscriber,
-      diarize: async (f) => diarize(await decodePcm(f)),
+      diarize: async (f) => diarize(await decodePcm(f), 0.6), // see note above
       detect: async (segs, ctx) => {
         prompt = renderTranscript(segs, ctx.turns);
         const first = segs.findIndex((s) => /brought to you/i.test(s.text));
@@ -117,4 +120,10 @@ describe.skipIf(!parakeetAvailable() || !diarizationAvailable())("pipeline with 
     expect(Math.abs(ep.ads![0]!.start - truth.adStart)).toBeLessThan(0.5);
     expect(Math.abs(ep.ads![0]!.end - truth.adEnd)).toBeLessThan(0.5);
   }, 180_000);
+});
+
+describe("speakerChanges", () => {
+  it("ignores short interjections contained in a longer turn", () => {
+    expect(speakerChanges([{ start: 0, end: 100, speaker: 0 }, { start: 50, end: 52, speaker: 1 }, { start: 100.5, end: 120, speaker: 2 }])).toEqual([100.25]);
+  });
 });

@@ -49,10 +49,11 @@ export function snap(t: number, silences: readonly Silence[], window = SNAP_WIND
 export function speakerChanges(turns: readonly SpeakerTurn[]): number[] {
   const sorted = [...turns].sort((a, b) => a.start - b.start);
   const out: number[] = [];
-  for (let i = 1; i < sorted.length; i++) {
-    const a = sorted[i - 1]!;
-    const b = sorted[i]!;
-    if (a.speaker !== b.speaker) out.push((Math.min(a.end, b.start) + Math.max(a.end, b.start)) / 2);
+  let cur = sorted[0];
+  for (const b of sorted.slice(1)) {
+    if (!cur || b.end <= cur.end) continue; // brief interjection inside a longer turn: not a handover
+    if (b.speaker !== cur.speaker) out.push((Math.min(cur.end, b.start) + Math.max(cur.end, b.start)) / 2);
+    cur = b;
   }
   return out;
 }

@@ -43,6 +43,23 @@ Credentials:
 
 To cut detection cost, set `AD_MODEL` to a cheaper model. That trades away some accuracy, mostly on host-read ads.
 
+## Field test: Big Technology Podcast, Dec 2 2026 (35.8 min)
+
+"Jensen Huang Goes To Washington — With Josh Rogin" ran through the real pipeline on a 4-core CPU at no API cost:
+
+| Step | Result |
+|---|---|
+| Download (4 tracking redirects → Megaphone CDN) | OK |
+| Parakeet transcription | 155 s (14× realtime), accurate, including sponsor names and URLs |
+| Speaker detection | 172 s. Found host, guest and the pre-roll ad's voice; the voice switches at 0:29.5 against a true boundary of 0:30 |
+| Ad edges, with ads labeled by hand from the transcript | pre-roll 0:00–0:29.9 (snapped to silence) · host-read mid-roll 23:29.5–24:35.8 · post-roll 34:50.6–35:47.5. 153 s of ads in total |
+
+Lessons that changed the code:
+- Node's `fetch` ignores `HTTPS_PROXY`, so the app now routes through the proxy when one is set.
+- The default speaker threshold went from 0.5 to 0.8. At 0.5, this two-person episode was split into 18 "speakers".
+
+The Claude detection step has not been run on this episode yet because no API key was available. The test does not yet show that Claude finds these three ads.
+
 ## Tests
 
 ```sh

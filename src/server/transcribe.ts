@@ -96,21 +96,23 @@ parakeetTranscriber.engine = "parakeet";
 
 const whisperCppAvailable = () => fs.existsSync(config.whisperCppModel);
 
-export function defaultTranscriber(): Transcriber {
-  const t = config.transcriber;
-  if (t === "parakeet" || (t === "auto" && parakeetAvailable())) {
-    if (!parakeetAvailable()) throw new Error("Parakeet model missing: run scripts/fetch-models.sh");
-    return parakeetTranscriber;
-  }
-  if (t === "whispercpp" || (t === "auto" && whisperCppAvailable())) return whisperCppTranscriber;
-  if (t === "openai" || (t === "auto" && config.openaiKey)) {
-    if (!config.openaiKey) throw new Error("TRANSCRIBER=openai needs OPENAI_API_KEY");
-    return openaiTranscriber;
-  }
-  return Object.assign(
+const failing = (msg: string): Transcriber =>
+  Object.assign(
     async () => {
-      throw new Error("No transcriber available: run scripts/fetch-models.sh (free) or set OPENAI_API_KEY");
+      throw new Error(msg);
     },
     { engine: "none" },
   );
+
+/** Picks the cheapest available engine. Never throws: problems surface per job. */
+export function defaultTranscriber(): Transcriber {
+  const t = config.transcriber;
+  if (t === "parakeet" || (t === "auto" && parakeetAvailable())) {
+    return parakeetAvailable() ? parakeetTranscriber : failing("Parakeet model missing: run npm run models");
+  }
+  if (t === "whispercpp" || (t === "auto" && whisperCppAvailable())) return whisperCppTranscriber;
+  if (t === "openai" || (t === "auto" && config.openaiKey)) {
+    return config.openaiKey ? openaiTranscriber : failing("TRANSCRIBER=openai needs OPENAI_API_KEY");
+  }
+  return failing("No transcriber available: run npm run models (free) or set OPENAI_API_KEY");
 }

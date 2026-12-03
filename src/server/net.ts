@@ -3,7 +3,14 @@
 // and a hard timeout so one stuck host can't stall the analysis queue.
 import { lookup } from "node:dns/promises";
 import net from "node:net";
+import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
 import { config } from "./config.ts";
+
+const env = process.env;
+export const usingProxy = Boolean(env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy);
+// Node's fetch ignores HTTP(S)_PROXY by default; route all outbound fetches
+// (feeds, audio, OpenAI, Anthropic SDK) through it when one is configured.
+if (usingProxy) setGlobalDispatcher(new EnvHttpProxyAgent());
 
 export function isPrivateAddress(ip: string): boolean {
   if (net.isIPv4(ip)) {
@@ -21,8 +28,19 @@ export function isPrivateAddress(ip: string): boolean {
 async function assertPublic(url: URL) {
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error(`Unsupported URL scheme: ${url.protocol}`);
   if (config.allowPrivateHosts) return;
-  const host = url.hostname.replace(/^\[|\]$/g, "");
-  const addrs = net.isIP(host) ? [{ address: host }] : await lookup(host, { all: true });
+  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".internal")) {
+    throw new Error(`Refusing to fetch private address: ${url.hostname}`);
+  }
+  let addrs: { address: string }[];
+  try {
+    addrs = net.isIP(host) ? [{ address: host }] : await lookup(host, { all: true });
+  } catch (err) {
+    // Behind an egress proxy, names often resolve only at the proxy; it then
+    // decides what's reachable, so we can't (and needn't) pre-resolve here.
+    if (usingProxy && ["ENOTFOUND", "EAI_AGAIN"].includes((err as NodeJS.ErrnoException).code ?? "")) return;
+    throw err;
+  }
   if (addrs.some((a) => isPrivateAddress(a.address))) throw new Error(`Refusing to fetch private address: ${url.hostname}`);
 }
 

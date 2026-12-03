@@ -17,7 +17,8 @@ const SEGMENTATION = "sherpa-onnx-pyannote-segmentation-3-0/model.onnx";
 const EMBEDDING = "nemo_en_titanet_small.onnx";
 const m = (p: string) => path.join(config.modelsDir, p);
 
-export const parakeetAvailable = () => fs.existsSync(m(`${PARAKEET}/encoder.int8.onnx`));
+export const parakeetAvailable = () =>
+  ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"].every((f) => fs.existsSync(m(`${PARAKEET}/${f}`)));
 export const diarizationAvailable = () => fs.existsSync(m(SEGMENTATION)) && fs.existsSync(m(EMBEDDING));
 
 let sherpa: any;
@@ -29,7 +30,7 @@ export function decodePcm(file: string): Promise<Float32Array> {
     const p = spawn("ffmpeg", ["-v", "error", "-i", file, "-vn", "-ac", "1", "-ar", String(SR), "-f", "f32le", "-"], {
       stdio: ["ignore", "pipe", "pipe"],
     });
-    const chunks: Buffer[] = [];
+    let chunks: Buffer[] = [];
     let err = "";
     p.stdout.on("data", (d: Buffer) => chunks.push(d));
     p.stderr.on("data", (d) => (err += d));
@@ -37,9 +38,11 @@ export function decodePcm(file: string): Promise<Float32Array> {
     p.on("close", (code) => {
       if (code !== 0) return reject(new Error(`ffmpeg decode failed: ${err.slice(-300)}`));
       const buf = Buffer.concat(chunks);
-      // Copy into an aligned buffer; Buffer.concat's offset may not be 4-byte aligned.
-      const out = new Float32Array(buf.length >> 2);
-      new Uint8Array(out.buffer).set(buf.subarray(0, out.length * 4));
+      chunks = []; // let the pieces be collected before the (rare) aligned copy
+      const n = buf.length >> 2;
+      if (buf.byteOffset % 4 === 0) return resolve(new Float32Array(buf.buffer, buf.byteOffset, n));
+      const out = new Float32Array(n);
+      new Uint8Array(out.buffer).set(buf.subarray(0, n * 4));
       resolve(out);
     });
   });
@@ -127,6 +130,7 @@ function getRecognizer() {
       numThreads: config.localThreads,
     },
   });
+  recognizer!.catch(() => (recognizer = null)); // retry the load next time
   return recognizer!;
 }
 
@@ -143,15 +147,17 @@ export async function parakeetTranscribe(pcm: Float32Array): Promise<TranscriptS
   return wordsToSegments(words);
 }
 
-let diarizer: any = null;
-export async function diarize(pcm: Float32Array): Promise<SpeakerTurn[]> {
-  diarizer ??= new (lib().OfflineSpeakerDiarization)({
+const diarizers = new Map<number, any>();
+export async function diarize(pcm: Float32Array, threshold = config.speakerThreshold): Promise<SpeakerTurn[]> {
+  if (!diarizers.has(threshold)) diarizers.set(threshold, new (lib().OfflineSpeakerDiarization)({
     segmentation: { pyannote: { model: m(SEGMENTATION) }, numThreads: config.localThreads },
     embedding: { model: m(EMBEDDING), numThreads: config.localThreads },
-    clustering: { numClusters: -1, threshold: 0.5 },
+    // Larger = fewer speakers. 0.5 split a 2-person interview into 18; 0.8 gave host, guest + ad voices.
+    clustering: { numClusters: -1, threshold },
     minDurationOn: 0.3,
     minDurationOff: 0.5,
-  });
+  }));
+  const diarizer = diarizers.get(threshold);
   const addon = require("sherpa-onnx-node/addon.js");
   const turns: { start: number; end: number; speaker: number }[] = await addon.offlineSpeakerDiarizationProcessAsync(
     diarizer.handle,
