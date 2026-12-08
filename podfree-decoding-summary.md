@@ -1,5 +1,9 @@
 # PodFree: decoding podcast audio on the phone — work so far
 
+> **Update (Dec 8, 20:25 UTC): fixed.** Packing 16 MP3 frames per codec buffer, plus a
+> non-debuggable build, cut decoding from 0.25× to **0.020×** of the episode length. A full
+> scan with the small model went from ~0.29× to **0.056×**. Details in "Result" at the end.
+
 ## Bottom line
 
 Decoding an MP3 episode to 16 kHz mono PCM takes **0.25× the episode's length** (15 min for an hour). Transcription with the small model takes only **0.034×**, so decoding is **~88% of each scan**. The first breakdown of the decode step:
@@ -107,3 +111,21 @@ The Java in `consume()` allocates several small arrays per 1152-sample frame and
 - **If the non-debuggable build makes our processing negligible but the codec stays at ~0.14×:** add a native MP3 decoder (question 3). Expected full scan with the small model: ~0.06× instead of ~0.29×.
 - **If the codec time also drops:** the problem was the debug build. Release builds would be fine; keep the tuning we have.
 - **Either way:** consider overlapping decode and transcription once decode is faster than transcription.
+
+## Result (build 0d1a86c68: non-debuggable, 16 MP3 frames per input buffer, split timers)
+
+Plain English with Derek Thompson, 67 min, 160 kbps MP3, 44.1 kHz stereo, `c2.android.mp3.decoder`:
+
+| | Before (Broken Record, debuggable, 1 frame/buffer) | After | Per frame before → after |
+|---|---|---|---|
+| Codec (queue/dequeue) | 540 s (0.137×) | 26.8 s (0.0067×) | 3.6 ms → 0.17 ms |
+| Extractor | (inside codec) | 14.7 s (0.0037×) | — → 0.10 ms |
+| Our processing | 307 s (0.078×) | 28.7 s (0.0072×) | 2.0 ms → 0.19 ms |
+| Rest of loop | 152 s (0.039×) | 9.6 s (0.0024×) | 1.0 ms → 0.06 ms |
+| **Decode total** | **1000 s (0.254×)** | **79.8 s (0.020×)** | |
+| Whole scan | 1143 s (0.29×) | 223 s (0.056×) | |
+
+- **Packing worked:** 153,461 frames went in 9,592 buffers (16.0 per buffer). Output was 9,593 buffers, decoded length matched the frame timestamps, and there was no unpacked retry.
+- **The codec cost is per round trip, not per frame:** 2.8 ms per buffer now against 3.6 ms per buffer before. Answer to question 1: the out-of-process round trip was the cost.
+- **Our processing is 10× faster per frame:** non-debuggable plus reused arrays. The two causes weren't measured separately.
+- **Next:** decode is now 36% of the scan and transcription 61%. Overlapping the two would bring a scan to about the transcription time, roughly 0.035×.
